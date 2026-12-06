@@ -75,8 +75,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -1601,15 +1599,6 @@ internal fun KggMasterKeyOverlay(
 ) {
     val t = cleanTokens()
     var keyInput by remember(dbFile?.absolutePath) { mutableStateOf("") }
-    val fieldColors = TextFieldDefaults.colors(
-        focusedContainerColor = t.surfaceSoft,
-        unfocusedContainerColor = t.surfaceSoft,
-        focusedIndicatorColor = t.primary,
-        unfocusedIndicatorColor = t.border,
-        focusedTextColor = t.text,
-        unfocusedTextColor = t.text,
-        cursorColor = t.primary,
-    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1654,19 +1643,13 @@ internal fun KggMasterKeyOverlay(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
+            CompactTextField(
                 value = keyInput,
                 onValueChange = { keyInput = it },
-                placeholder = {
-                    Text(
-                        "填入 32 位十六进制新密钥（存入环境变量 ${KggDatabase.MASTER_KEY_ENV}）",
-                        fontSize = 12.sp,
-                        color = t.textMuted,
-                    )
-                },
-                singleLine = true,
+                placeholder = "填入 32 位十六进制新密钥（存入环境变量 ${KggDatabase.MASTER_KEY_ENV}）",
+                height = 46.dp,
                 enabled = !busy,
-                colors = fieldColors,
+                textStyle = TextStyle(fontSize = 12.sp),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2540,20 +2523,14 @@ private fun MoreSettingsCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("本地命名模板", fontSize = 11.5.sp, color = t.textMuted)
-                    OutlinedTextField(
+                    CompactTextField(
                         value = template,
                         onValueChange = onTemplateChange,
+                        height = 42.dp,
                         enabled = enabled,
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = t.text),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = t.surfaceSoft,
-                            unfocusedContainerColor = t.surfaceSoft,
-                            focusedIndicatorColor = t.primary,
-                            unfocusedIndicatorColor = t.border,
-                        ),
+                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         "{title} · {artist} · {album} · {track:02} · {year}",
@@ -2932,15 +2909,6 @@ private fun PlaylistImportOverlay(
     var error by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<MatchOutcome?>(null) }
     val resultListState = rememberLazyListState()
-    val fieldColors = TextFieldDefaults.colors(
-        focusedContainerColor = t.surfaceSoft,
-        unfocusedContainerColor = t.surfaceSoft,
-        focusedIndicatorColor = t.primary,
-        unfocusedIndicatorColor = t.border,
-        focusedTextColor = t.text,
-        unfocusedTextColor = t.text,
-        cursorColor = t.primary,
-    )
 
     Box(
         modifier = Modifier
@@ -2990,21 +2958,15 @@ private fun PlaylistImportOverlay(
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                CompactTextField(
                     value = link,
                     onValueChange = {
                         link = it
                         error = null
                     },
-                    placeholder = {
-                        Text(
-                            "https://music.163.com/playlist?id=… 或任一平台分享链接",
-                            fontSize = 12.sp,
-                            color = t.textMuted,
-                        )
-                    },
-                    singleLine = true,
-                    colors = fieldColors,
+                    placeholder = "https://music.163.com/playlist?id=… 或任一平台分享链接",
+                    height = 48.dp,
+                    textStyle = TextStyle(fontSize = 12.5.sp),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
                 )

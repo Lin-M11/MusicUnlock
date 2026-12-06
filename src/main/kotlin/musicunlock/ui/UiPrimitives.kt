@@ -13,6 +13,7 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +27,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,14 +39,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /** Shared geometry keeps unrelated screens on the same optical grid. */
@@ -385,4 +391,66 @@ internal fun AppChoiceChip(
             maxLines = 1,
         )
     }
+}
+
+/**
+ * 自绘单行紧凑输入框：不依赖 Material 3 默认 56dp 最小高度与内边距，
+ * 避免在 42~48dp 高度下出现占位提示文字被裁切或垂直错位的问题。
+ */
+@Composable
+internal fun CompactTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    modifier: Modifier = Modifier,
+    height: Dp = 46.dp,
+    enabled: Boolean = true,
+    textStyle: TextStyle? = null,
+    shape: Shape = RoundedCornerShape(UiMetrics.ControlRadius),
+) {
+    val t = cleanTokens()
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val fontSize = textStyle?.fontSize?.takeIf { it != androidx.compose.ui.unit.TextUnit.Unspecified } ?: 12.5.sp
+    val baseColor = textStyle?.color?.takeIf { it != Color.Unspecified } ?: t.text
+    val effectiveStyle = (textStyle ?: TextStyle(fontSize = fontSize)).copy(
+        fontSize = fontSize,
+        color = if (enabled) baseColor else t.textMuted,
+    )
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        interactionSource = interaction,
+        textStyle = effectiveStyle,
+        cursorBrush = SolidColor(t.primary),
+        modifier = modifier.height(height),
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(if (enabled) t.surfaceSoft else t.surfaceSoft.copy(alpha = 0.65f))
+                    .border(
+                        width = 1.dp,
+                        color = if (focused && enabled) t.primary else t.border,
+                        shape = shape,
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = fontSize,
+                        color = t.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
 }

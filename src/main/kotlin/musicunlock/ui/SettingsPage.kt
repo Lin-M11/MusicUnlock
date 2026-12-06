@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -870,21 +868,12 @@ private fun SyncExcludePatternField(
 
 @Composable
 private fun SettingsTextField(value: String, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth(), fill: Boolean = true, onValueChange: (String) -> Unit) {
-    val t = cleanTokens()
-    OutlinedTextField(
+    CompactTextField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = { Text(placeholder, fontSize = 12.sp, color = t.textMuted) },
-        singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.5.sp, color = t.text),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = t.surfaceSoft,
-            unfocusedContainerColor = t.surfaceSoft,
-            focusedIndicatorColor = t.primary,
-            unfocusedIndicatorColor = t.border,
-        ),
-        shape = RoundedCornerShape(UiMetrics.ControlRadius),
-        modifier = modifier.height(46.dp),
+        placeholder = placeholder,
+        modifier = modifier,
+        height = 46.dp,
     )
 }
 

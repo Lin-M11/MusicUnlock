@@ -45,9 +45,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -707,35 +705,13 @@ private fun OutlineAction(text: String, enabled: Boolean = true, onClick: () -> 
 /** 工具条里的紧凑输入框：自绘外观，高度完全由本组件决定，占位文字与输入文字都在 46dp 内居中。 */
 @Composable
 private fun SmallTextField(value: String, placeholder: String, modifier: Modifier, onValueChange: (String) -> Unit) {
-    val t = cleanTokens()
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(UiMetrics.ControlRadius))
-            .background(t.surfaceSoft)
-            .border(
-                1.dp,
-                if (focused) t.primary else t.border,
-                RoundedCornerShape(UiMetrics.ControlRadius),
-            )
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (value.isEmpty()) {
-            Text(placeholder, fontSize = 12.5.sp, color = t.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            interactionSource = interaction,
-            textStyle = TextStyle(fontSize = 12.5.sp, color = t.text),
-            cursorBrush = SolidColor(t.primary),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    CompactTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        modifier = modifier,
+        height = 46.dp,
+    )
 }
 
 @Composable
@@ -923,13 +899,12 @@ private fun AddToPlaylistOverlay(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                CompactTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    placeholder = { Text("新歌单名称", fontSize = 12.sp) },
-                    singleLine = true,
+                    placeholder = "新歌单名称",
+                    height = 42.dp,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(UiMetrics.ControlRadius),
                 )
                 AppTextAction("创建并加入", onClick = { if (newName.isNotBlank()) onCreate(newName.trim()) }, filled = true)
             }

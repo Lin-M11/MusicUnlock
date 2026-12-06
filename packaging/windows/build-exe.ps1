@@ -109,6 +109,11 @@ if ($proxyUri) {
     Write-Host "      使用代理: $($proxyUri.AbsoluteUri)"
 }
 
+$running = Get-Process -Name "MusicUnlock" -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($repoRoot, [System.StringComparison]::OrdinalIgnoreCase) }
+if ($running) {
+    throw "检测到正在运行的 MusicUnlock.exe（PID: $((($running | Select-Object -ExpandProperty Id) -join ', '))），请先关闭程序后再重新执行打包。"
+}
+
 $gradleExe = Find-GradleExecutable
 Write-Host "[3/4] 调用 Gradle 编译 Windows 应用目录: $gradleExe"
 [string[]]$gradleTasks = if ($RunTests) { @("test", "createDistributable") } else { @("createDistributable") }
