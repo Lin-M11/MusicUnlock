@@ -3,6 +3,8 @@ package musicunlock.cli
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import musicunlock.core.Formats
+import musicunlock.core.KggDatabase
+import musicunlock.core.KggDecoder
 import musicunlock.automation.DesktopAutomationService
 import musicunlock.library.LibraryExportService
 import musicunlock.library.LibraryIndex
@@ -131,6 +133,15 @@ object MainCli {
                         println("输出格式必须是 original/mp3/flac/m4a/ogg/opus/wav")
                         return 1
                     }
+                }
+                "--kugou-db" -> {
+                    if (i + 1 >= args.size) { println("缺少酷狗数据库路径 (.db)"); return 1 }
+                    val dbFile = File(args[++i])
+                    if (!KggDatabase.isReadableDbFile(dbFile)) {
+                        println("无效的酷狗数据库文件（须为存在的 .db 文件）：${dbFile.absolutePath}")
+                        return 1
+                    }
+                    KggDecoder.overrideDbPath = dbFile.absolutePath
                 }
                 "--dry-run" -> dryRun = true
                 "--tasks" -> listTasks = true
@@ -478,6 +489,7 @@ object MainCli {
         println("-d,--dedup                       : skip duplicate files by content hash")
         println("-f,--force                       : overwrite existing output files")
         println("--format [original|mp3|flac|m4a|ogg|opus|wav] : conversion output format")
+        println("--kugou-db [path]                : path to KuGou KGMusicV3.db (.db) for .kgg decryption")
         println("--dry-run                        : list conversion plan without writing files")
         println("--tasks                          : print persisted conversion and download tasks as JSON")
         println("--resume                         : resume persisted conversion and download tasks")

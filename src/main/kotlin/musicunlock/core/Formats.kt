@@ -37,6 +37,7 @@ object Formats {
 
         // 酷狗
         for (ext in listOf("kgm", "kgma", "vpr")) put(ext, KgmDecoder)
+        put("kgg", KggDecoder)
 
         // 酷我
         put("kwm", KwmDecoder)

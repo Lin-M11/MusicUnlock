@@ -6,13 +6,17 @@ package musicunlock.core
  * See THIRD_PARTY_NOTICES.md for the full license texts.
  */
 
+import java.io.File
+import java.io.FileInputStream
+
 /**
  * 酷狗 KGM / KGMA / VPR 格式解码器。
- * 算法移植自 huangbao/MyKgmWasm (MIT) 与 unlock-music kgm.ts。
+ * v2/v3/v4 算法移植自 huangbao/MyKgmWasm (MIT) 与 unlock-music kgm.ts；
+ * mode=5 的新版文件自动委托给 [KggDecoder] 解密。
  * 文件布局:
  *   0x00..0x10 16 字节魔数(KgmHeader / VprHeader)
  *   0x10..0x14 4 字节小端头部长度
- *   0x14..0x1C 保留
+ *   0x14..0x18 mode (5 时走 KGG v5 解密)
  *   0x1C..0x2C 16 字节单文件密钥(key[16] 隐式为 0)
  *   headerLen..end 加密音频
  */
@@ -92,12 +96,40 @@ object KgmDecoder : MusicDecoder {
     )
 
     override fun decode(data: ByteArray, fileName: String): MusicResult {
+        if (isMode5(data)) return KggDecoder.decode(data, fileName)
         val audio = decryptAudio(data)
         return MusicResult(audio, AudioSniffer.sniff(audio, null))
     }
 
-    override fun outputExtension(data: ByteArray, fileName: String): String =
-        AudioSniffer.sniff(decryptAudio(data, PROBE_BYTES), null)
+    override fun outputExtension(data: ByteArray, fileName: String): String {
+        if (isMode5(data)) return KggDecoder.outputExtension(data, fileName)
+        return AudioSniffer.sniff(decryptAudio(data, PROBE_BYTES), null)
+    }
+
+    /** 判断内存中的 KGM/VPR 数据是否为 mode=5（新版需查库解密）。 */
+    fun isMode5(data: ByteArray): Boolean {
+        if (data.size < 0x18) return false
+        if (!startsWith(data, VPR_HEADER) && !startsWith(data, KGM_HEADER)) return false
+        return readUInt32LE(data, 0x14) == 5
+    }
+
+    /** 仅读取文件前 24 字节，快速判断 KGM/KGMA/VPR 文件是否为 mode=5。 */
+    fun isMode5File(file: File): Boolean {
+        if (!file.isFile || file.length() < 0x18L) return false
+        val head = ByteArray(0x18)
+        val read = runCatching {
+            FileInputStream(file).use { input ->
+                var total = 0
+                while (total < head.size) {
+                    val n = input.read(head, total, head.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                total
+            }
+        }.getOrDefault(0)
+        return read >= 0x18 && isMode5(head)
+    }
 
     private fun decryptAudio(data: ByteArray, maxBytes: Int = Int.MAX_VALUE): ByteArray {
         if (data.size < 0x2C) throw IllegalArgumentException("KGM/VPR: file too small")

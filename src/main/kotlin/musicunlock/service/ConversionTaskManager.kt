@@ -547,10 +547,10 @@ class ConversionTaskManager(
         return when {
             message.contains("暂停") || message.contains("取消") -> ConversionErrorKind.CANCELLED
             message.contains("不支持") -> ConversionErrorKind.UNSUPPORTED
-            message.contains("不是有效") || message.contains("不存在") -> ConversionErrorKind.INPUT
+            message.contains("不是有效") || message.contains("不存在") || message.contains("未在常见路径检测到酷狗数据库") -> ConversionErrorKind.INPUT
             message.contains("ffmpeg") || message.contains("转码") -> ConversionErrorKind.TRANSCODE
             message.contains("空间") || message.contains("磁盘") || message.contains("permission") || message.contains("read-only") -> ConversionErrorKind.DISK
-            message.contains("decode") || message.contains("解密") || message.contains("损坏") -> ConversionErrorKind.DECODE
+            message.contains("decode") || message.contains("解密") || message.contains("损坏") || message.contains("密钥") -> ConversionErrorKind.DECODE
             else -> ConversionErrorKind.UNKNOWN
         }
     }

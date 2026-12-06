@@ -134,6 +134,7 @@ class SettingsRepository internal constructor(
                 !source.skipExisting && localPolicy == DownloadExistingPolicy.SKIP -> DownloadExistingPolicy.OVERWRITE
                 else -> localPolicy
             },
+            kugouDbPath = source.kugouDbPath?.trim()?.takeIf { it.isNotEmpty() },
             windowWidth = source.windowWidth.coerceAtLeast(980),
             windowHeight = source.windowHeight.coerceAtLeast(680),
             neteaseCookie = source.neteaseCookie?.trim()?.takeIf { it.isNotEmpty() },

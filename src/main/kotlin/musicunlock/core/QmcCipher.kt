@@ -93,6 +93,7 @@ object QmcCipher {
         private val n: Int
         private val key: IntArray
         private val hash: Int
+        private val keyStream: IntArray
 
         init {
             require(key.isNotEmpty()) { "invalid key size" }
@@ -120,6 +121,20 @@ object QmcCipher {
                 hashTmp = nextHash
             }
             this.hash = hashTmp
+
+            // 预生成单段最大所需密钥流（SEGMENT_SIZE + 最大跳步 n），避免每个 5KB 分段重复拷贝 S 盒并重跑 PRGA
+            val streamBox = this.s.copyOf()
+            this.keyStream = IntArray(SEGMENT_SIZE + n)
+            var sj = 0
+            var sk = 0
+            for (idx in keyStream.indices) {
+                sj = (sj + 1) % n
+                sk = (streamBox[sj] + sk) % n
+                val tmp = streamBox[sk]
+                streamBox[sk] = streamBox[sj]
+                streamBox[sj] = tmp
+                keyStream[idx] = streamBox[(streamBox[sj] + streamBox[sk]) % n]
+            }
         }
 
         override fun decrypt(buf: ByteArray, offset: Int) {
@@ -173,27 +188,15 @@ object QmcCipher {
         }
 
         private fun encASegment(buf: ByteArray, start: Int, end: Int, offset: Int) {
-            val s = this.s.copyOf()
-
             val segKey = getSegmentKeyDouble(offset / SEGMENT_SIZE)
             if (segKey.isNaN()) {
                 // JS 语义: skipLen 为 NaN,循环条件恒为假,该段不解密
                 return
             }
             val skipLen = (offset % SEGMENT_SIZE) + segKey.toInt() % n
-
-            var j = 0
-            var k = 0
-            for (i in -skipLen until end - start) {
-                j = (j + 1) % n
-                k = (s[j] + k) % n
-                val t = s[k]
-                s[k] = s[j]
-                s[j] = t
-
-                if (i >= 0) {
-                    buf[start + i] = (buf[start + i].toInt() xor s[(s[j] + s[k]) % n]).toByte()
-                }
+            val len = end - start
+            for (i in 0 until len) {
+                buf[start + i] = (buf[start + i].toInt() xor keyStream[skipLen + i]).toByte()
             }
         }
 
