@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +38,8 @@ import kotlinx.coroutines.withContext
 import musicunlock.automation.AutomationHistoryStore
 import musicunlock.automation.AutomationRuleEngine
 import musicunlock.backup.AppBackupService
+import musicunlock.core.KggDatabase
+import musicunlock.core.KggMasterKeyMismatchException
 import musicunlock.desktop.AutoStartService
 import musicunlock.diagnostics.Diagnostics
 import musicunlock.library.LibraryIndex
@@ -98,6 +98,10 @@ internal fun SettingsPage(
     var relinkTo by remember { mutableStateOf("") }
     var update by remember { mutableStateOf<ReleaseInfo?>(null) }
     var apiToken by remember(settings.localApiToken) { mutableStateOf(settings.localApiToken.orEmpty()) }
+    var masterKeyPromptDb by remember { mutableStateOf<File?>(null) }
+    var masterKeyPromptOpen by remember { mutableStateOf(false) }
+    var masterKeyPromptError by remember { mutableStateOf<String?>(null) }
+    var masterKeyBusy by remember { mutableStateOf(false) }
     var webdavUrl by remember(settings.webdavUrl) { mutableStateOf(settings.webdavUrl.orEmpty()) }
     var webdavUsername by remember(settings.webdavUsername) { mutableStateOf(settings.webdavUsername.orEmpty()) }
     var webdavPassword by remember { mutableStateOf("") }
@@ -192,6 +196,66 @@ internal fun SettingsPage(
                     { it.localDisplayName() },
                 ) { value ->
                     onUpdateSettings { current -> current.copy(localExistingFilePolicy = value, skipExisting = value == DownloadExistingPolicy.SKIP) }
+                }
+                SettingsSpacer()
+                SettingsLabel("酷狗 KGG 解密数据库 (.db)")
+                val resolvedDb = remember(settings.kugouDbPath) { KggDatabase.resolveDbFile(settings.kugouDbPath) }
+                Text(
+                    text = when {
+                        !settings.kugouDbPath.isNullOrBlank() && resolvedDb != null -> "手动指定：${resolvedDb.absolutePath}"
+                        !settings.kugouDbPath.isNullOrBlank() -> "指定路径无效（${settings.kugouDbPath}），请重新选择"
+                        resolvedDb != null -> "自动检测：${resolvedDb.absolutePath}"
+                        else -> "未在常见路径检测到 KGMusicV3.db，转换 .kgg 时会弹窗提示手动选择"
+                    },
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                    color = t.textMuted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsAction("选择数据库 (.db)", enabled = !busy) {
+                        val picked = FileDialogs.pickFile(
+                            title = "选择酷狗数据库文件 (.db)",
+                            extensions = listOf("db"),
+                            acceptAllFilterUsed = false,
+                        ) ?: return@SettingsAction
+                        if (!picked.extension.equals("db", ignoreCase = true)) {
+                            status = "请选择后缀为 .db 的数据库文件"
+                            return@SettingsAction
+                        }
+                        busy = true
+                        scope.launch {
+                            val validation = withContext(Dispatchers.IO) {
+                                runCatching { KggDatabase.validateAndCount(picked) }
+                            }
+                            validation.onSuccess { count ->
+                                onUpdateSettings { current -> current.copy(kugouDbPath = picked.absolutePath) }
+                                status = "已绑定酷狗数据库：${picked.name}（共 $count 条曲目密钥）"
+                            }.onFailure { err ->
+                                if (err is KggMasterKeyMismatchException) {
+                                    onUpdateSettings { current -> current.copy(kugouDbPath = picked.absolutePath) }
+                                    masterKeyPromptDb = picked
+                                    masterKeyPromptError = null
+                                    masterKeyPromptOpen = true
+                                    status = err.message ?: "数据库密钥已更新，无法使用旧密钥解锁，请联系仓库作者或填入已知的新密钥"
+                                } else {
+                                    status = "数据库无效：${err.message ?: err}"
+                                }
+                            }
+                            busy = false
+                        }
+                    }
+                    SettingsAction("填入新密钥", enabled = !busy) {
+                        masterKeyPromptDb = resolvedDb
+                        masterKeyPromptError = null
+                        masterKeyPromptOpen = true
+                    }
+                    if (!settings.kugouDbPath.isNullOrBlank()) {
+                        SettingsAction("恢复自动检测", enabled = !busy) {
+                            onUpdateSettings { current -> current.copy(kugouDbPath = null) }
+                            status = "已清除手动指定路径，恢复自动检测酷狗数据库"
+                        }
+                    }
                 }
             }
 
@@ -606,6 +670,47 @@ internal fun SettingsPage(
                 onClose = { editingRule = null },
             )
         }
+        if (masterKeyPromptOpen) {
+            KggMasterKeyOverlay(
+                dbFile = masterKeyPromptDb,
+                busy = masterKeyBusy,
+                error = masterKeyPromptError,
+                onClose = {
+                    if (!masterKeyBusy) {
+                        masterKeyPromptOpen = false
+                        masterKeyPromptError = null
+                    }
+                },
+                onSubmit = { newKey ->
+                    masterKeyBusy = true
+                    masterKeyPromptError = null
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching {
+                                KggDatabase.applyAndPersistMasterKey(
+                                    rawInput = newKey,
+                                    dbFile = masterKeyPromptDb,
+                                    persistToOsEnv = true,
+                                )
+                            }
+                        }
+                        masterKeyBusy = false
+                        res.onSuccess { saved ->
+                            masterKeyPromptOpen = false
+                            masterKeyPromptError = null
+                            status = if (saved.persistedToOsEnv) {
+                                "新密钥已写入环境变量 ${KggDatabase.MASTER_KEY_ENV}" +
+                                    (saved.keyCount?.let { "（已验证共 $it 条曲目密钥）" } ?: "")
+                            } else {
+                                "新密钥已在当前运行生效（请手动持久化环境变量 ${KggDatabase.MASTER_KEY_ENV}）"
+                            }
+                        }.onFailure { err ->
+                            masterKeyPromptError = err.message ?: "新密钥无效，请重新输入"
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -763,21 +868,12 @@ private fun SyncExcludePatternField(
 
 @Composable
 private fun SettingsTextField(value: String, placeholder: String, modifier: Modifier = Modifier.fillMaxWidth(), fill: Boolean = true, onValueChange: (String) -> Unit) {
-    val t = cleanTokens()
-    OutlinedTextField(
+    CompactTextField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = { Text(placeholder, fontSize = 12.sp, color = t.textMuted) },
-        singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.5.sp, color = t.text),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = t.surfaceSoft,
-            unfocusedContainerColor = t.surfaceSoft,
-            focusedIndicatorColor = t.primary,
-            unfocusedIndicatorColor = t.border,
-        ),
-        shape = RoundedCornerShape(UiMetrics.ControlRadius),
-        modifier = modifier.height(46.dp),
+        placeholder = placeholder,
+        modifier = modifier,
+        height = 46.dp,
     )
 }
 

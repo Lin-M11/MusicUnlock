@@ -152,6 +152,7 @@ data class AppSettings(
     val bitrateKbps: Int = 320,
     val localOutputTemplate: String = "{title}",
     val localExistingFilePolicy: DownloadExistingPolicy = DownloadExistingPolicy.SKIP,
+    val kugouDbPath: String? = null,
     val windowWidth: Int = 1120,
     val windowHeight: Int = 760,
     val neteaseCookie: String? = null,

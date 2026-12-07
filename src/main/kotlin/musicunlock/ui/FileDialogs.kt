@@ -32,12 +32,24 @@ object FileDialogs {
         return if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
     }
 
-    fun pickFile(title: String, extensions: List<String>): File? {
+    fun pickFile(title: String, extensions: List<String>, acceptAllFilterUsed: Boolean = true): File? {
         val chooser = JFileChooser()
         chooser.dialogTitle = title
         chooser.fileSelectionMode = JFileChooser.FILES_ONLY
-        if (extensions.isNotEmpty()) chooser.fileFilter = FileNameExtensionFilter(title, *extensions.toTypedArray())
-        return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+        chooser.isAcceptAllFileFilterUsed = acceptAllFilterUsed
+        if (extensions.isNotEmpty()) {
+            val patternLabel = extensions.joinToString(", ") { "*.$it" }
+            chooser.fileFilter = FileNameExtensionFilter("$title ($patternLabel)", *extensions.toTypedArray())
+        }
+        if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return null
+        val selected = chooser.selectedFile ?: return null
+        if (!acceptAllFilterUsed && extensions.isNotEmpty()) {
+            val ext = selected.extension.lowercase()
+            if (extensions.none { it.equals(ext, ignoreCase = true) }) {
+                return null
+            }
+        }
+        return selected
     }
 
     fun pickFolder(title: String): File? {

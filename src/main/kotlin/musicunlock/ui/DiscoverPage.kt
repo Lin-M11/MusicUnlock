@@ -20,9 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -252,20 +251,14 @@ internal fun DiscoverPage(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(UiMetrics.CardRadius)).background(t.surface).border(1.dp, t.cardBorder, RoundedCornerShape(UiMetrics.CardRadius)).padding(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                CompactTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("歌名、歌手、专辑，或粘贴任一平台分享链接", fontSize = 12.5.sp, color = t.textMuted) },
-                    singleLine = true,
+                    placeholder = "歌名、歌手、专辑，或粘贴任一平台分享链接",
+                    height = 48.dp,
+                    textStyle = TextStyle(fontSize = 13.sp),
                     shape = RoundedCornerShape(10.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = t.surfaceSoft,
-                        unfocusedContainerColor = t.surfaceSoft,
-                        focusedIndicatorColor = t.primary,
-                        unfocusedIndicatorColor = t.border,
-                    ),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = t.text),
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1f),
                 )
                 DiscoverAction(if (busy) "读取中…" else "搜索 / 解析", primary = true, enabled = !busy && query.isNotBlank()) { execute() }
                 DiscoverAction("收藏/喜欢", enabled = !busy) { downloadFavorites() }

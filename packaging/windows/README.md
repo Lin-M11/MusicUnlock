@@ -12,3 +12,16 @@ Windows 发布产物为单个 `MusicUnlock-<version>-windows.exe`：内含应用
 
 CI 中 `build.yml` 会依次执行：`createDistributable` 生成应用目录 → 7-Zip 打成 `.7z`
 → 拼接 `sfx + config + .7z` 得到单文件 exe。
+
+## 本地打包命令
+
+在项目根目录的 PowerShell 中执行：
+
+```powershell
+.\packaging\windows\build-exe.ps1
+```
+
+脚本会自动定位 JDK 17、本机缓存的 Gradle、7-Zip（支持 `D:\7-Zip` / `D:\7z` / 默认安装目录 / `PATH`）以及 `127.0.0.1:10808` 代理（可用 `-Proxy` 指定其他地址，`-RunTests` 附带跑全量测试），产物会输出到：
+
+- 单文件绿色版：`build\MusicUnlock-<version>-windows.exe`
+- 目录版：`build\compose\binaries\main\app\MusicUnlock\MusicUnlock.exe`

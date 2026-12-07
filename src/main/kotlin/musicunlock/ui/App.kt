@@ -75,8 +75,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -134,6 +132,9 @@ import kotlinx.coroutines.withContext
 import musicunlock.AppLinks
 import musicunlock.BuildInfo
 import musicunlock.core.Formats
+import musicunlock.core.KggDatabase
+import musicunlock.core.KggMasterKeyMismatchException
+import musicunlock.core.KgmDecoder
 import musicunlock.kugou.KugouApi
 import musicunlock.kuwo.KuwoApi
 import musicunlock.ncm.NeteaseApi
@@ -459,6 +460,90 @@ fun MainScreen(
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
     var dropHot by remember { mutableStateOf(false) }
+    var kggDbPromptOpen by remember { mutableStateOf(false) }
+    var kggDbPromptError by remember { mutableStateOf<String?>(null) }
+    var kggMasterKeyPromptDb by remember { mutableStateOf<File?>(null) }
+    var kggMasterKeyPromptError by remember { mutableStateOf<String?>(null) }
+    var kggMasterKeyBusy by remember { mutableStateOf(false) }
+    var kggPendingConvertAfterDb by remember { mutableStateOf(false) }
+    var kggPendingRetryItem by remember { mutableStateOf<FileItem?>(null) }
+
+    fun hasKggFiles(paths: Iterable<String>): Boolean =
+        paths.any { path ->
+            val file = File(path)
+            val ext = file.extension.lowercase(Locale.ROOT)
+            ext == "kgg" || (ext in setOf("kgm", "kgma", "vpr") && KgmDecoder.isMode5File(file))
+        }
+
+    fun enqueueSelectedConversion() {
+        val chosen = files.filter { it.selected && it.path.isNotBlank() }
+        if (chosen.isEmpty()) return
+        val ids = conversionManager.enqueueBatch(
+            inputPaths = chosen.map { it.path },
+            outputDir = settings.outputDir,
+            outputFormat = settings.outputFormat,
+            bitrateKbps = settings.bitrateKbps,
+            outputTemplate = settings.localOutputTemplate,
+            existingFilePolicy = settings.localExistingFilePolicy,
+            forceOverwrite = !settings.skipExisting,
+            deduplicate = settings.dedup,
+        )
+        chosen.zip(ids).forEach { (item, id) ->
+            item.taskId = id
+            item.status = FileStatus.PENDING
+            item.message = "已加入任务中心"
+        }
+    }
+
+    fun triggerPendingAction(retryItem: FileItem?, startConvert: Boolean) {
+        if (retryItem != null) {
+            retryItem.taskId?.let { conversionManager.retry(it) }
+            retryItem.status = FileStatus.PENDING
+            retryItem.message = null
+        } else if (startConvert) {
+            enqueueSelectedConversion()
+        }
+    }
+
+    fun checkKggDbAndRun(
+        paths: List<String>,
+        startAfterPick: Boolean,
+        retryItem: FileItem? = null,
+        onReady: () -> Unit = {},
+    ) {
+        if (!hasKggFiles(paths)) {
+            onReady()
+            return
+        }
+        val dbFile = KggDatabase.resolveDbFile(settings.kugouDbPath)
+        if (dbFile == null) {
+            kggDbPromptError = null
+            kggPendingConvertAfterDb = startAfterPick
+            kggPendingRetryItem = retryItem
+            kggDbPromptOpen = true
+            return
+        }
+        scope.launch {
+            val check = withContext(Dispatchers.IO) {
+                runCatching { KggDatabase.loadKeyMap(dbFile) }
+            }
+            check.onSuccess {
+                onReady()
+            }.onFailure { err ->
+                if (err is KggMasterKeyMismatchException) {
+                    kggMasterKeyPromptError = null
+                    kggPendingConvertAfterDb = startAfterPick
+                    kggPendingRetryItem = retryItem
+                    kggMasterKeyPromptDb = dbFile
+                } else {
+                    kggDbPromptError = err.message ?: "无法读取酷狗数据库，请重新选择 .db 文件"
+                    kggPendingConvertAfterDb = startAfterPick
+                    kggPendingRetryItem = retryItem
+                    kggDbPromptOpen = true
+                }
+            }
+        }
+    }
 
     // 启动时检查一次 GitHub Releases；失败静默，不阻塞界面
     LaunchedEffect(Unit) {
@@ -520,7 +605,10 @@ fun MainScreen(
                     object : DragAndDropTarget {
                         override fun onDrop(event: DragAndDropEvent): Boolean {
                             val paths = event.filePaths()
-                            if (paths.isNotEmpty()) addPaths(files, paths)
+                            if (paths.isNotEmpty()) {
+                                val added = addPaths(files, paths)
+                                checkKggDbAndRun(added, startAfterPick = false)
+                            }
                             dropHot = false
                             return true
                         }
@@ -609,10 +697,14 @@ fun MainScreen(
                             hot = dropHot,
                             onAddFiles = {
                                 val selected = FileDialogs.pickFiles("选择音乐文件", Formats.supportedExtensions())
-                                addPaths(files, selected.map { it.absolutePath })
+                                val added = addPaths(files, selected.map { it.absolutePath })
+                                checkKggDbAndRun(added, startAfterPick = false)
                             },
                             onAddFolder = {
-                                FileDialogs.pickFolder("选择文件夹")?.let { addPaths(files, listOf(it.absolutePath)) }
+                                FileDialogs.pickFolder("选择文件夹")?.let { folder ->
+                                    val added = addPaths(files, listOf(folder.absolutePath))
+                                    checkKggDbAndRun(added, startAfterPick = false)
+                                }
                             },
                             modifier = if (files.isEmpty()) Modifier.weight(1f) else Modifier.height(UiMetrics.DropStrip),
                         )
@@ -626,9 +718,9 @@ fun MainScreen(
                             onRemove = { index -> if (!converting) files.removeAt(index) },
                             onRetry = { index ->
                                 files.getOrNull(index)?.let { item ->
-                                    item.taskId?.let { conversionManager.retry(it) }
-                                    item.status = FileStatus.PENDING
-                                    item.message = null
+                                    checkKggDbAndRun(listOf(item.path), startAfterPick = false, retryItem = item) {
+                                        triggerPendingAction(item, startConvert = false)
+                                    }
                                 }
                             },
                             onOpenOutput = {
@@ -684,20 +776,8 @@ fun MainScreen(
                     onConvert = {
                         val chosen = files.filter { it.selected && it.path.isNotBlank() }
                         if (chosen.isEmpty()) return@ActionBar
-                        val ids = conversionManager.enqueueBatch(
-                            inputPaths = chosen.map { it.path },
-                            outputDir = settings.outputDir,
-                            outputFormat = settings.outputFormat,
-                            bitrateKbps = settings.bitrateKbps,
-                            outputTemplate = settings.localOutputTemplate,
-                            existingFilePolicy = settings.localExistingFilePolicy,
-                            forceOverwrite = !settings.skipExisting,
-                            deduplicate = settings.dedup,
-                        )
-                        chosen.zip(ids).forEach { (item, id) ->
-                            item.taskId = id
-                            item.status = FileStatus.PENDING
-                            item.message = "已加入任务中心"
+                        checkKggDbAndRun(chosen.map { it.path }, startAfterPick = true) {
+                            enqueueSelectedConversion()
                         }
                     },
                     onPauseAll = { conversionManager.pauseAll() },
@@ -860,6 +940,88 @@ fun MainScreen(
         onClose = { miniPlayerVisible = false },
     )
     if (dropHot) DropScrim()
+    if (kggDbPromptOpen) {
+        KggDbPromptOverlay(
+            error = kggDbPromptError,
+            onClose = {
+                kggDbPromptOpen = false
+                kggPendingConvertAfterDb = false
+                kggPendingRetryItem = null
+            },
+            onPickDatabase = {
+                val picked = FileDialogs.pickFile(
+                    title = "选择酷狗数据库文件 (.db)",
+                    extensions = listOf("db"),
+                    acceptAllFilterUsed = false,
+                ) ?: return@KggDbPromptOverlay
+                if (!picked.extension.equals("db", ignoreCase = true)) {
+                    kggDbPromptError = "文件后缀必须为 .db"
+                    return@KggDbPromptOverlay
+                }
+                scope.launch {
+                    val validation = withContext(Dispatchers.IO) {
+                        runCatching { KggDatabase.validateAndCount(picked) }
+                    }
+                    validation.onSuccess {
+                        onUpdateSettings { it.copy(kugouDbPath = picked.absolutePath) }
+                        kggDbPromptOpen = false
+                        kggDbPromptError = null
+                        val retryItem = kggPendingRetryItem
+                        val shouldConvert = kggPendingConvertAfterDb
+                        kggPendingRetryItem = null
+                        kggPendingConvertAfterDb = false
+                        triggerPendingAction(retryItem, shouldConvert)
+                    }.onFailure { err ->
+                        if (err is KggMasterKeyMismatchException) {
+                            onUpdateSettings { it.copy(kugouDbPath = picked.absolutePath) }
+                            kggDbPromptOpen = false
+                            kggDbPromptError = null
+                            kggMasterKeyPromptError = null
+                            kggMasterKeyPromptDb = picked
+                        } else {
+                            kggDbPromptError = err.message ?: "所选文件不是有效的酷狗数据库"
+                        }
+                    }
+                }
+            },
+        )
+    }
+    kggMasterKeyPromptDb?.let { dbFile ->
+        KggMasterKeyOverlay(
+            dbFile = dbFile,
+            busy = kggMasterKeyBusy,
+            error = kggMasterKeyPromptError,
+            onClose = {
+                if (!kggMasterKeyBusy) {
+                    kggMasterKeyPromptDb = null
+                    kggMasterKeyPromptError = null
+                    kggPendingConvertAfterDb = false
+                    kggPendingRetryItem = null
+                }
+            },
+            onSubmit = { newKey ->
+                kggMasterKeyBusy = true
+                kggMasterKeyPromptError = null
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching { KggDatabase.applyAndPersistMasterKey(newKey, dbFile = dbFile, persistToOsEnv = true) }
+                    }
+                    kggMasterKeyBusy = false
+                    res.onSuccess {
+                        kggMasterKeyPromptDb = null
+                        kggMasterKeyPromptError = null
+                        val retryItem = kggPendingRetryItem
+                        val shouldConvert = kggPendingConvertAfterDb
+                        kggPendingRetryItem = null
+                        kggPendingConvertAfterDb = false
+                        triggerPendingAction(retryItem, shouldConvert)
+                    }.onFailure { err ->
+                        kggMasterKeyPromptError = err.message ?: "新密钥无效，请重新输入"
+                    }
+                }
+            },
+        )
+    }
     }
 }
 
@@ -1350,6 +1512,191 @@ private fun ResetSettingsOverlay(onClose: () -> Unit, onConfirm: () -> Unit) {
     }
 }
 
+@Composable
+private fun KggDbPromptOverlay(
+    error: String?,
+    onClose: () -> Unit,
+    onPickDatabase: () -> Unit,
+) {
+    val t = cleanTokens()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.38f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(440.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(t.surface)
+                .border(1.dp, t.border, RoundedCornerShape(18.dp))
+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}
+                .padding(horizontal = 26.dp, vertical = 24.dp),
+        ) {
+            Text(
+                "未检测到酷狗数据库",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = t.text,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "解锁 .kgg 加密音乐需要酷狗客户端生成的本地数据库文件（通常为 KGMusicV3.db）。\n未在常规路径检测到该文件，请手动选择，文件后缀限制为 .db。",
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = t.textSecondary,
+            )
+            if (!error.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    error,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = t.error,
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppTextAction(
+                    text = "暂不选择",
+                    onClick = onClose,
+                    modifier = Modifier.height(UiMetrics.ControlHeight),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = onPickDatabase,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = t.primary,
+                        contentColor = t.onPrimary,
+                    ),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Text("选择数据库 (.db)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun KggMasterKeyOverlay(
+    dbFile: File?,
+    busy: Boolean,
+    error: String?,
+    onClose: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    val t = cleanTokens()
+    var keyInput by remember(dbFile?.absolutePath) { mutableStateOf("") }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.38f))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = { if (!busy) onClose() },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(480.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(t.surface)
+                .border(1.dp, t.border, RoundedCornerShape(18.dp))
+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}
+                .padding(horizontal = 26.dp, vertical = 24.dp),
+        ) {
+            Text(
+                "数据库密钥已更新",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = t.text,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "数据库密钥已更新，无法使用旧密钥解锁，请联系仓库作者或填入已知的新密钥",
+                fontSize = 13.sp,
+                lineHeight = 20.sp,
+                color = t.textSecondary,
+            )
+            if (dbFile != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "目标数据库：${dbFile.absolutePath}",
+                    fontSize = 11.5.sp,
+                    color = t.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            CompactTextField(
+                value = keyInput,
+                onValueChange = { keyInput = it },
+                placeholder = "填入 32 位十六进制新密钥（存入环境变量 ${KggDatabase.MASTER_KEY_ENV}）",
+                height = 46.dp,
+                enabled = !busy,
+                textStyle = TextStyle(fontSize = 12.sp),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!error.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    error,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = t.error,
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppTextAction(
+                    text = "取消",
+                    onClick = { if (!busy) onClose() },
+                    modifier = Modifier.height(UiMetrics.ControlHeight),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { onSubmit(keyInput) },
+                    enabled = !busy && keyInput.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = t.primary,
+                        contentColor = t.onPrimary,
+                        disabledContainerColor = t.surfaceSoft,
+                        disabledContentColor = t.textMuted,
+                    ),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Text(
+                        if (busy) "验证中…" else "存入环境变量并解锁",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ============================================================
 //  品牌与摘要
 // ============================================================
@@ -1443,7 +1790,7 @@ private fun DropInvitation(hot: Boolean, onAddFiles: () -> Unit, onAddFolder: ()
             color = if (hot) t.primary else t.text,
         )
         Text(
-            "NCM · QMC · MFLAC · MGG · KGM · KWM 等加密格式与常见音频，共 " +
+            "NCM · QMC · MFLAC · MGG · KGM · KGG · KWM 等加密格式与常见音频，共 " +
                 "${Formats.supportedExtensions().size} 种；自动识别真实音频并保留标签与封面",
             modifier = Modifier.widthIn(max = 520.dp),
             fontSize = 12.5.sp,
@@ -1915,7 +2262,7 @@ private fun ExtBadge(ext: String) {
     val t = cleanTokens()
     val (bg, fg) = when {
         ext == "ncm" -> t.ncmBg to t.ncmFg
-        ext == "kgm" || ext == "kgma" || ext == "vpr" -> t.kgmBg to t.kgmFg
+        ext == "kgm" || ext == "kgma" || ext == "vpr" || ext == "kgg" -> t.kgmBg to t.kgmFg
         ext == "kwm" -> t.kwmBg to t.kwmFg
         Formats.isPlainExtension(ext) -> t.extBg to t.extFg
         else -> t.qmcBg to t.qmcFg
@@ -1961,7 +2308,7 @@ private fun extBadgeLabel(ext: String): String {
 /** 行内副标题:说明这个文件属于哪一类容器,或原始音频将重新写入标签。 */
 private fun extFamilyLabel(ext: String): String = when {
     ext == "ncm" -> "网易云加密容器"
-    ext == "kgm" || ext == "kgma" || ext == "vpr" -> "酷狗加密容器"
+    ext == "kgm" || ext == "kgma" || ext == "vpr" || ext == "kgg" -> "酷狗加密容器"
     ext == "kwm" -> "酷我加密容器"
     Formats.isPlainExtension(ext) -> "原始格式 · 仅重新写入标签"
     ext.isEmpty() -> "未知扩展名"
@@ -2176,20 +2523,14 @@ private fun MoreSettingsCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("本地命名模板", fontSize = 11.5.sp, color = t.textMuted)
-                    OutlinedTextField(
+                    CompactTextField(
                         value = template,
                         onValueChange = onTemplateChange,
+                        height = 42.dp,
                         enabled = enabled,
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = t.text),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = t.surfaceSoft,
-                            unfocusedContainerColor = t.surfaceSoft,
-                            focusedIndicatorColor = t.primary,
-                            unfocusedIndicatorColor = t.border,
-                        ),
+                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         "{title} · {artist} · {album} · {track:02} · {year}",
@@ -2568,15 +2909,6 @@ private fun PlaylistImportOverlay(
     var error by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<MatchOutcome?>(null) }
     val resultListState = rememberLazyListState()
-    val fieldColors = TextFieldDefaults.colors(
-        focusedContainerColor = t.surfaceSoft,
-        unfocusedContainerColor = t.surfaceSoft,
-        focusedIndicatorColor = t.primary,
-        unfocusedIndicatorColor = t.border,
-        focusedTextColor = t.text,
-        unfocusedTextColor = t.text,
-        cursorColor = t.primary,
-    )
 
     Box(
         modifier = Modifier
@@ -2626,21 +2958,15 @@ private fun PlaylistImportOverlay(
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                CompactTextField(
                     value = link,
                     onValueChange = {
                         link = it
                         error = null
                     },
-                    placeholder = {
-                        Text(
-                            "https://music.163.com/playlist?id=… 或任一平台分享链接",
-                            fontSize = 12.sp,
-                            color = t.textMuted,
-                        )
-                    },
-                    singleLine = true,
-                    colors = fieldColors,
+                    placeholder = "https://music.163.com/playlist?id=… 或任一平台分享链接",
+                    height = 48.dp,
+                    textStyle = TextStyle(fontSize = 12.5.sp),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
                 )
@@ -2872,20 +3198,28 @@ private fun humanSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun addPaths(files: SnapshotStateList<FileItem>, paths: List<String>) {
+private fun addPaths(files: SnapshotStateList<FileItem>, paths: List<String>): List<String> {
     val existing = files.map { it.path }.toHashSet()
+    val added = mutableListOf<String>()
     for (path in paths) {
         val f = File(path)
         if (f.isFile) {
-            if (existing.add(f.absolutePath)) files.add(FileItem(f.absolutePath, f.name))
+            if (existing.add(f.absolutePath)) {
+                files.add(FileItem(f.absolutePath, f.name))
+                added += f.absolutePath
+            }
         } else if (f.isDirectory) {
             val collected = mutableListOf<File>()
             MusicConverter.listAllFiles(collected, f)
             for (file in collected) {
-                if (existing.add(file.absolutePath)) files.add(FileItem(file.absolutePath, file.name))
+                if (existing.add(file.absolutePath)) {
+                    files.add(FileItem(file.absolutePath, file.name))
+                    added += file.absolutePath
+                }
             }
         }
     }
+    return added
 }
 
 /** 从 Compose 拖拽事件中提取文件路径列表(读取底层 AWT 事件)。 */

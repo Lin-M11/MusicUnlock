@@ -11,6 +11,7 @@ import musicunlock.online.MusicPlatform
 import musicunlock.online.MusicPlaylist
 import musicunlock.online.MusicSong
 import musicunlock.online.OnlineMusicProvider
+import musicunlock.online.OnlineNetwork
 import musicunlock.online.OnlineQrResult
 import musicunlock.online.OnlineQrState
 import musicunlock.online.PlaybackSource
@@ -67,10 +68,8 @@ object KugouApi : OnlineMusicProvider {
     private var session: Session? = null
     private val cookieJar = LinkedHashMap<String, String>()
 
-    private val client = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(10))
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build()
+    private fun httpClient(): HttpClient = OnlineNetwork.client(OnlineNetwork.settings())
+    private fun requestTimeout(): Duration = OnlineNetwork.requestTimeout(OnlineNetwork.settings())
 
     // ============================================================
     // 登录
@@ -294,7 +293,8 @@ object KugouApi : OnlineMusicProvider {
         }
         var lastMessage = "获取播放地址失败"
         for (requestedQuality in qualities) {
-            repeat(2) { attempt ->
+            var attempt = 0
+            while (attempt < 2) {
                 val currentMid = currentDevice().mid
                 val key = md5("$hash$SIGN_KEY_SALT$APP_ID$currentMid${current.userId}")
                 val root = runCatching {
@@ -317,7 +317,6 @@ object KugouApi : OnlineMusicProvider {
                             "pidversion" to "3001",
                             "a" to key,
                             "cdn" to "0",
-                            "pid" to "2",
                         ),
                         body = null,
                         encryptType = EncryptType.ANDROID,
@@ -325,11 +324,14 @@ object KugouApi : OnlineMusicProvider {
                 }.getOrNull()
                 if (root == null) {
                     lastMessage = "获取播放地址失败：接口请求异常"
-                    if (attempt == 0) registerDevice(force = true)
-                    return@repeat
+                    if (attempt == 0) {
+                        runCatching { registerDevice(force = true) }
+                        attempt++
+                        continue
+                    }
+                    break
                 }
-                val url = root.obj("data")?.array("url")?.firstOrNull()?.asString
-                    ?: root.obj("data")?.array("url")?.firstOrNull()?.asJsonObject?.string("url")
+                val url = findAudioUrl(root)
                 if (!url.isNullOrBlank()) {
                     val lossless = requestedQuality == "flac"
                     return PlaybackSource(
@@ -341,7 +343,12 @@ object KugouApi : OnlineMusicProvider {
                     )
                 }
                 lastMessage = root.string("error") ?: root.string("msg") ?: lastMessage
-                if (root.int("error_code") == 30012 && attempt == 0) registerDevice(force = true)
+                if (root.int("error_code") == 30012 && attempt == 0) {
+                    runCatching { registerDevice(force = true) }
+                    attempt++
+                    continue
+                }
+                break
             }
         }
         throw IllegalStateException(lastMessage)
@@ -685,7 +692,7 @@ object KugouApi : OnlineMusicProvider {
 
         val query = params.entries.joinToString("&") { (key, value) -> "${encode(key)}=${encode(value)}" }
         val builder = HttpRequest.newBuilder(URI.create("$baseUrl$path?$query"))
-            .timeout(Duration.ofSeconds(30))
+            .timeout(requestTimeout())
             .header("User-Agent", USER_AGENT)
             .header("dfid", device.dfid ?: "-")
             .header("clienttime", params["clienttime"]!!)
@@ -702,16 +709,16 @@ object KugouApi : OnlineMusicProvider {
             "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString(body.orEmpty())).build()
             else -> builder.GET().build()
         }
-        return client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        return httpClient().send(request, HttpResponse.BodyHandlers.ofByteArray())
     }
 
     private fun requestRaw(url: String, headers: Map<String, String>): HttpResponse<ByteArray> {
         val builder = HttpRequest.newBuilder(URI.create(url))
-            .timeout(Duration.ofSeconds(30))
+            .timeout(requestTimeout())
             .header("User-Agent", USER_AGENT)
             .GET()
         headers.forEach { (key, value) -> builder.header(key, value) }
-        return client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        return httpClient().send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
     }
 
     private fun signature(salt: String, params: Map<String, String>, body: String): String {
@@ -815,9 +822,12 @@ object KugouApi : OnlineMusicProvider {
             metadata = buildMap {
                 put("hash", hash)
                 put("albumAudioId", albumAudioId)
-                item.string("album_id")?.let { put("albumId", it) }
-                audioInfo?.string("album_id")?.let { put("albumId", it) }
-                albumInfo?.string("album_id")?.let { put("albumId", it) }
+                listOfNotNull(
+                    item.string("album_id"),
+                    audioInfo?.string("album_id"),
+                    albumInfo?.string("album_id"),
+                ).firstOrNull { it.isNotBlank() && it != "0" }
+                    ?.let { put("albumId", it) }
             },
             durationSeconds = item.int("duration")?.takeIf { it > 0 }
                 ?: audioInfo?.int("duration")?.takeIf { it > 0 }
